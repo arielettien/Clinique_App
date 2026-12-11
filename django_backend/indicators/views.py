@@ -12,9 +12,12 @@ from rest_framework.response import Response
 from cases.exports import _attachment, _bad_format
 from clinical_forms.models import Form
 from core.audit import log_audit
-from core.formula_engine import validate_formula_syntax
 from core.permissions import IsAdmin
-from indicators.exports import build_dashboard_export
+from indicators.analysis import (
+    NUMERIC_TYPES, PATIENT_VARIABLES, auto_analysis, check_expression, form_fields,
+    indicator_results, parse_dates,
+)
+from indicators.exports import build_dashboard_export, build_results_export
 from indicators.models import DashboardSettings, Indicator, IndicatorTarget, Site
 from indicators.services import (
     DashboardError, compute_dashboard, donors_payload, get_settings, resolve_period,
@@ -90,6 +93,50 @@ def project_dashboard(request, project_id):
                       f"{periods[0]} a {periods[-1]}, filtres {payload['filters']}")
     filename = f"tableau_de_bord_{slugify(project.name)}_{slugify(indicator.name)}_{periods[-1]}.{ext}"
     return _attachment(content, media_type, filename)
+
+
+# --- Module Suivi & Evaluation (suivi_evaluation.html) ------------------------
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def project_indicator_results(request, project_id):
+    """Onglet A : valeur de chaque indicateur sur la periode, au total et par
+    mois. Avec format=csv|xlsx, le meme contenu en fichier (rapport bailleur)."""
+    project = Project.objects.filter(pk=project_id).first()
+    if not project:
+        return _not_found("Projet")
+    export_format = request.query_params.get("format")
+    if export_format and export_format not in ("csv", "xlsx"):
+        return _bad_format(export_format)
+    try:
+        start_d, end_d = parse_dates(request.query_params.get("start"), request.query_params.get("end"))
+    except DashboardError as e:
+        return _bad_request(str(e))
+
+    payload = indicator_results(project, start_d, end_d)
+    if not export_format:
+        return Response(payload)
+
+    content, media_type, ext = build_results_export(project, payload, export_format)
+    period = f" du {start_d or '…'} au {end_d or '…'}" if (start_d or end_d) else " (toute la période)"
+    log_audit(request, user=request.user, action="export", entity_type="project",
+              entity_id=project.id, project_id=project.id,
+              details=f"Export ({ext}) des indicateurs du projet « {project.name} »{period}")
+    return _attachment(content, media_type, f"indicateurs_{slugify(project.name)}.{ext}")
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def project_auto_analysis(request, project_id):
+    """Onglet B : analyse automatique des formulaires actifs, sans configuration."""
+    project = Project.objects.filter(pk=project_id).first()
+    if not project:
+        return _not_found("Projet")
+    try:
+        start_d, end_d = parse_dates(request.query_params.get("start"), request.query_params.get("end"))
+    except DashboardError as e:
+        return _bad_request(str(e))
+    return Response(auto_analysis(project, start_d, end_d, request.query_params.get("form_id") or None))
 
 
 # --- Reglages ----------------------------------------------------------------
@@ -172,15 +219,24 @@ def _apply_indicator(indicator, project, data):
     calculation = data.get("calculation") or Indicator.CALC_COUNT
     if calculation not in dict(Indicator.CALCULATIONS):
         return "Type de calcul inconnu."
+    fields = form_fields(form)
     value_field_id = (data.get("value_field_id") or "").strip() or None
-    if calculation == Indicator.CALC_SUM and not value_field_id:
-        return "Choisis le champ à additionner."
+    if calculation in Indicator.FIELD_CALCS:
+        if not value_field_id:
+            return "Choisis le champ numérique à agréger."
+        if value_field_id not in fields:
+            return f"Le champ « {value_field_id} » n'existe pas dans ce formulaire."
+        if fields[value_field_id].get("type") not in NUMERIC_TYPES:
+            return f"Le champ « {value_field_id} » n'est pas numérique."
     condition = (data.get("condition") or "").strip() or None
     denominator = (data.get("denominator_condition") or "").strip() or None
-    for label, expr in (("La condition", condition), ("La condition du dénominateur", denominator)):
-        error = validate_formula_syntax(expr) if expr else None
+    if calculation == Indicator.CALC_PERCENTAGE and not condition:
+        return "Un pourcentage a besoin d'une condition : ce que l'on compte au numérateur."
+    known_ids = set(fields) | set(PATIENT_VARIABLES)
+    for label, expr in (("La condition", condition), ("La population de référence", denominator)):
+        error = check_expression(expr, known_ids, label)
         if error:
-            return f"{label} n'est pas valide : {error}"
+            return error
     target = data.get("target")
     if target in (None, ""):
         target = None
@@ -199,8 +255,9 @@ def _apply_indicator(indicator, project, data):
     indicator.project = project
     indicator.form = form
     indicator.name = name
+    indicator.description = (data.get("description") or "").strip() or None
     indicator.calculation = calculation
-    indicator.value_field_id = value_field_id if calculation == Indicator.CALC_SUM else None
+    indicator.value_field_id = value_field_id if calculation in Indicator.FIELD_CALCS else None
     indicator.condition = condition
     indicator.denominator_condition = denominator if calculation == Indicator.CALC_PERCENTAGE else None
     indicator.target = target

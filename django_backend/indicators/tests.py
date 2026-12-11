@@ -228,3 +228,137 @@ class ApiTests(DashboardTestBase):
         response = self.client.post(f"/api/projects/{self.project.id}/sites/import")
         self.assertEqual(response.json()["created"], 2)
         self.assertEqual(Site.objects.get(code="bke").name, "CHR Bouaké")
+
+
+class SuiviEvaluationTests(DashboardTestBase):
+    """Module Suivi & Evaluation : onglet A (resultats par dates, export) et
+    onglet B (analyse automatique)."""
+
+    def results(self, **params):
+        return self.client.get(f"/api/projects/{self.project.id}/indicators/results",
+                               {"start": "2026-01-01", "end": "2026-03-31", **params})
+
+    def test_moyenne_minimum_maximum(self):
+        for calc in ("mean", "min", "max"):
+            self.indicator(name=calc, calculation=calc, value_field_id="nb")
+        self.submit(self.awa, "2026-01-05T09:00", nb=2)
+        self.submit(self.yao, "2026-02-05T09:00", nb=7)
+        values = {i["name"]: i["value"] for i in self.results().json()["indicators"]}
+        self.assertEqual(values, {"mean": 4.5, "min": 2.0, "max": 7.0})
+
+    def test_moyenne_sans_valeur_vaut_vide_et_non_zero(self):
+        self.indicator(calculation="mean", value_field_id="nb")
+        self.submit(self.awa, "2026-01-05T09:00")
+        self.assertIsNone(self.results().json()["indicators"][0]["value"])
+
+    def test_cible_ramenee_a_la_periode_et_serie_sans_trou(self):
+        self.indicator(target=120)
+        self.submit(self.awa, "2026-02-10T09:00")
+        ind = self.results().json()["indicators"][0]
+        self.assertEqual(ind["target_period"], 30)  # 3 mois de 120/12
+        self.assertEqual([m["value"] for m in ind["by_month"]], [0, 1, 0])
+
+    def test_date_de_fin_incluse(self):
+        self.indicator()
+        self.submit(self.awa, "2026-03-31T18:00")
+        self.assertEqual(self.results().json()["indicators"][0]["value"], 1)
+
+    def test_variables_patient_dans_la_condition(self):
+        self.indicator(condition="sexe == 'F' and age < 30")
+        self.submit(self.awa, "2026-01-05T09:00")  # femme, 25 ans
+        self.submit(self.yao, "2026-01-05T09:00")  # homme
+        self.assertEqual(self.results().json()["indicators"][0]["value"], 1)
+
+    def test_export_des_resultats_trace(self):
+        self.indicator(calculation="mean", value_field_id="nb")
+        self.submit(self.awa, "2026-01-05T09:00", nb=2.5)
+        response = self.results(format="csv")
+        self.assertEqual(response.status_code, 200)
+        content = b"".join(response.streaming_content).decode("utf-8")
+        self.assertTrue(content.startswith("﻿"))
+        self.assertIn("2,5", content)
+        self.assertTrue(AuditLog.objects.filter(action="export", entity_type="project").exists())
+        self.assertEqual(self.results(format="pdf").status_code, 400)
+
+    def test_date_invalide_refusee(self):
+        self.assertEqual(self.results(start="01/01/2026").status_code, 400)
+
+    def create(self, **body):
+        return self.client.post(f"/api/projects/{self.project.id}/indicators",
+                                {"name": "X", "form_id": self.form.id, **body},
+                                content_type="application/json")
+
+    def test_champ_inconnu_dans_la_condition_refuse(self):
+        """Sans ce controle, la faute de frappe ferait compter 0 sans alerte."""
+        response = self.create(condition="resultta == 'positif'")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("resultta", response.json()["detail"])
+
+    def test_pourcentage_sans_condition_refuse(self):
+        self.assertEqual(self.create(calculation="percentage").status_code, 400)
+
+    def test_moyenne_sur_un_champ_non_numerique_refusee(self):
+        self.assertEqual(self.create(calculation="mean", value_field_id="resultat").status_code, 400)
+
+    def test_condition_sur_variable_patient_acceptee(self):
+        self.assertEqual(self.create(condition="sexe == 'F' and age < 25").status_code, 201)
+
+    def test_analyse_automatique(self):
+        form = Form.objects.create(project=self.project, name="Enquête", definition={"sections": [{"fields": [
+            {"id": "connait", "label": "Connaît", "type": "boolean"},
+            {"id": "poids", "label": "Poids", "type": "decimal"},
+            {"id": "symptomes", "label": "Symptômes", "type": "select_multiple",
+             "options": [{"value": "fievre", "label": "Fièvre"}, {"value": "toux", "label": "Toux"}]},
+            {"id": "remarque", "label": "Remarque", "type": "text"},
+        ]}]})
+        def sub(p, when, **r):
+            Submission.objects.create(form=form, patient=p, responses=r, collected_at=datetime.fromisoformat(when))
+        sub(self.awa, "2026-01-05T09:00", connait=True, poids=10, symptomes=["fievre", "toux"], remarque="ok")
+        sub(self.awa, "2026-02-05T09:00", connait=False, poids=20, symptomes=["fievre"])
+        sub(self.yao, "2026-02-06T09:00", connait=True, poids=30)
+        data = self.client.get(f"/api/projects/{self.project.id}/analysis",
+                               {"start": "2026-01-01", "end": "2026-03-31", "form_id": form.id}).json()
+        f = data["forms"][0]
+        self.assertEqual((f["total_submissions"], f["distinct_patients"]), (3, 2))
+        self.assertEqual([m["submissions"] for m in f["by_month"]], [1, 2, 0])
+        # Une fois par personne : Awa, vue deux fois, ne compte qu'une femme.
+        self.assertEqual({c["value"]: c["count"] for c in f["by_sex"]}, {"Femmes": 1, "Hommes": 1})
+        fields = {q["field_id"]: q for q in f["fields"]}
+        self.assertNotIn("remarque", fields)  # texte libre ignore
+        self.assertEqual((fields["poids"]["mean"], fields["poids"]["median"],
+                          fields["poids"]["min"], fields["poids"]["max"]), (20, 20, 10, 30))
+        oui = next(c for c in fields["connait"]["categories"] if c["value"] == "true")
+        self.assertEqual((oui["count"], oui["percent"]), (2, 66.7))
+        fievre = next(c for c in fields["symptomes"]["categories"] if c["value"] == "fievre")
+        self.assertEqual(fievre["percent"], 100.0)  # % des repondants
+
+    def test_formulaire_archive_absent_de_l_analyse(self):
+        self.form.is_active = False
+        self.form.save()
+        data = self.client.get(f"/api/projects/{self.project.id}/analysis").json()
+        self.assertEqual(data["forms"], [])
+
+
+class HistogrammeTests(TestCase):
+    """Histogramme des champs numeriques de l'analyse automatique."""
+
+    def test_entiers_sur_petite_plage_une_barre_par_valeur_trous_compris(self):
+        from indicators.analysis import _histogram
+        bins = _histogram([1, 1, 3, 4])
+        self.assertEqual([(b["lo"], b["count"]) for b in bins], [(1, 2), (2, 0), (3, 1), (4, 1)])
+
+    def test_classes_rondes_et_max_dans_la_derniere(self):
+        from indicators.analysis import _histogram
+        values = [0.5, 12.3, 20, 47.9, 100]
+        bins = _histogram(values)
+        self.assertEqual(sum(b["count"] for b in bins), len(values))
+        self.assertLessEqual(bins[0]["lo"], 0.5)
+        self.assertGreaterEqual(bins[-1]["hi"], 100)
+        step = bins[0]["hi"] - bins[0]["lo"]
+        self.assertIn(step, (10, 20, 25, 50))
+        self.assertLessEqual(len(bins), 11)
+
+    def test_valeur_unique_et_vide(self):
+        from indicators.analysis import _histogram
+        self.assertEqual(_histogram([]), [])
+        self.assertEqual(_histogram([2.5, 2.5]), [{"lo": 2.5, "hi": 2.5, "count": 2}])

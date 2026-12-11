@@ -9,6 +9,8 @@ urlpatterns = [
     path("projects/<str:project_id>/dashboard", views.project_dashboard),
     path("projects/<str:project_id>/dashboard/settings", views.dashboard_settings),
     path("projects/<str:project_id>/indicators", views.indicators_collection),
+    path("projects/<str:project_id>/indicators/results", views.project_indicator_results),
+    path("projects/<str:project_id>/analysis", views.project_auto_analysis),
     path("projects/<str:project_id>/sites", views.sites_collection),
     path("projects/<str:project_id>/sites/import", views.sites_import),
     path("indicators/<str:indicator_id>", views.indicator_detail),

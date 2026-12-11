@@ -23,14 +23,14 @@
 // manque. Deux consequences ici : on ne met jamais en cache une reponse
 // issue d'une redirection, et l'ouverture d'une page passe par le reseau
 // d'abord (voir les commentaires plus bas).
-const CACHE_NAME = 'clinique-app-shell-v14';
+const CACHE_NAME = 'clinique-app-shell-v17';
 const APP_SHELL_FILES = [
   '/', '/login.html', '/style.css', '/style_blanc_bleu.css', '/app_shell.js', '/icons.js', '/dexie.min.js', '/offline_db.js',
   '/index.html', '/project_hub.html', '/survey.html', '/follow_up.html',
   '/case_detail.html', '/history.html', '/submission.html', '/form_data.html',
   '/form_builder.html', '/users.html', '/audit_log.html', '/community.html', '/patients.html',
   '/spreadsheets.html', '/tableur.html', '/tableur_engine.js', '/importer_etude.html',
-  '/tableau_de_bord.html', '/tableau_de_bord.css', '/indicateurs.html',
+  '/tableau_de_bord.html', '/suivi_evaluation.html', '/tableau_de_bord.css', '/indicateurs.html',
   '/fonts/barlow-latin-400-normal.woff2', '/fonts/barlow-latin-500-normal.woff2',
   '/fonts/barlow-latin-600-normal.woff2', '/fonts/barlow-condensed-latin-500-normal.woff2',
   '/fonts/barlow-condensed-latin-600-normal.woff2',

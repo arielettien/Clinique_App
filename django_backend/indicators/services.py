@@ -16,7 +16,9 @@ puis en juin compte deux fois si l'on additionne les "personnes distinctes"
 de chaque mois. Recalculer sur l'ensemble concerne donne toujours le bon
 chiffre, quel que soit le type d'indicateur.
 """
+import math
 import re
+import statistics
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -169,7 +171,7 @@ class Row:
     patient_id: str
     num: bool          # la condition (numerateur) est remplie
     den: bool          # la soumission fait partie du denominateur
-    val: float | None  # valeur additionnee (calcul "sum")
+    val: float | None  # valeur du champ agrege (somme, moyenne, min, max)
 
 
 def _form_field_ids(definition):
@@ -191,20 +193,25 @@ class SubmissionCache:
     plusieurs indicateurs du meme projet partagent souvent le meme formulaire
     (tableau "tous les indicateurs"), inutile de relire la base pour chacun."""
 
-    def __init__(self, periods):
-        self.low = _month_start(periods[0])
-        self.high = _month_start(add_months(periods[-1], 1))
+    def __init__(self, periods=None, low=None, high=None):
+        # Soit une liste de mois (tableau de bord multi-bailleurs), soit des
+        # bornes libres (module Suivi & Evaluation, filtre par dates ; None =
+        # pas de borne).
+        self.low = _month_start(periods[0]) if periods else low
+        self.high = _month_start(add_months(periods[-1], 1)) if periods else high
         self._by_form = {}
 
     def get(self, form_id):
         if form_id not in self._by_form:
             # collected_at (date de l'evenement) et non created_at (date de
             # saisie) : une fiche papier de mars saisie en mai compte en mars.
+            qs = Submission.objects.filter(form_id=form_id)
+            if self.low is not None:
+                qs = qs.filter(collected_at__gte=self.low)
+            if self.high is not None:
+                qs = qs.filter(collected_at__lt=self.high)
             self._by_form[form_id] = list(
-                Submission.objects
-                .filter(form_id=form_id, collected_at__gte=self.low, collected_at__lt=self.high)
-                .select_related("patient", "form")
-            )
+                qs.select_related("patient", "form").order_by("collected_at"))
         return self._by_form[form_id]
 
 
@@ -240,7 +247,7 @@ def build_rows(indicator, submissions, cfg):
             if calc == Indicator.CALC_PERCENTAGE else True
         num = den and evaluate_condition(indicator.condition, values, default=False)
         val = _to_float(responses.get(indicator.value_field_id)) \
-            if calc == Indicator.CALC_SUM and num else None
+            if calc in Indicator.FIELD_CALCS and num else None
 
         site = responses.get(site_field) if site_field else None
         site = str(site).strip() if site not in (None, "", []) else None
@@ -254,8 +261,17 @@ def build_rows(indicator, submissions, cfg):
 def aggregate(calc, rows):
     if calc == Indicator.CALC_COUNT_PATIENTS:
         return len({r.patient_id for r in rows if r.num})
-    if calc == Indicator.CALC_SUM:
-        return round(sum(r.val for r in rows if r.num and r.val is not None), 2)
+    if calc in Indicator.FIELD_CALCS:
+        values = [r.val for r in rows if r.num and r.val is not None]
+        if calc == Indicator.CALC_SUM:
+            return round(math.fsum(values), 2)
+        # Moyenne, minimum, maximum : rien a dire sans aucune valeur (None,
+        # affiche "—"), et surtout pas 0, qui serait une vraie mesure.
+        if not values:
+            return None
+        if calc == Indicator.CALC_MEAN:
+            return round(statistics.fmean(values), 2)
+        return round(min(values) if calc == Indicator.CALC_MIN else max(values), 2)
     if calc == Indicator.CALC_PERCENTAGE:
         den = sum(1 for r in rows if r.den)
         if not den:
@@ -282,8 +298,9 @@ class Targets:
 
     - Indicateur additif : la cible annuelle est repartie a parts egales,
       1/12 par mois, puis a parts egales entre les sites du projet.
-    - Pourcentage : la cible est un taux, identique pour chaque mois, chaque
-      site et toute la periode — on ne repartit pas un taux.
+    - Pourcentage, moyenne, minimum, maximum : la cible est un NIVEAU,
+      identique pour chaque mois, chaque site et toute la periode — on ne
+      repartit pas un taux ni une moyenne.
     - Une cible detaillee (IndicatorTarget) remplace la part par defaut du
       mois (et du site) qu'elle vise.
 
@@ -293,7 +310,8 @@ class Targets:
 
     def __init__(self, indicator, sites):
         self.total = indicator.target
-        self.is_pct = indicator.calculation == Indicator.CALC_PERCENTAGE
+        # "is_pct" couvre tous les calculs non additifs (voir ADDITIVE_CALCS).
+        self.is_pct = indicator.calculation not in Indicator.ADDITIVE_CALCS
         self.sites = sites
         self.site_by_code = {s.code: s for s in sites}
         self.overrides = {(t.site_id, t.period): t.value
@@ -358,7 +376,8 @@ def status_for(rate, threshold):
 def serialize_indicator(i: Indicator) -> dict:
     return {
         "id": i.id, "project_id": i.project_id, "form_id": i.form_id, "name": i.name,
-        "calculation": i.calculation, "value_field_id": i.value_field_id,
+        "description": i.description, "calculation": i.calculation,
+        "calculation_label": dict(Indicator.CALCULATIONS).get(i.calculation, i.calculation), "value_field_id": i.value_field_id,
         "condition": i.condition, "denominator_condition": i.denominator_condition,
         "target": i.target, "unit": i.unit, "display_order": i.display_order,
     }
@@ -416,7 +435,8 @@ def compute_dashboard(project, indicator, periods, site=None, sex=None, age=None
         return {**base, "indicator": None, "indicators_count": 0}
 
     calc = indicator.calculation
-    is_pct = calc == Indicator.CALC_PERCENTAGE
+    # Part d'un total : n'a de sens que pour un calcul additif.
+    is_pct = calc not in Indicator.ADDITIVE_CALCS
     targets = Targets(indicator, sites)
     rows_all = build_rows(indicator, cache.get(indicator.form_id), cfg)
     rows_site = filter_rows(rows_all, site=site)

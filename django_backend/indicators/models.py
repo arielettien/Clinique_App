@@ -83,12 +83,25 @@ class Indicator(models.Model):
     CALC_COUNT_PATIENTS = "count_patients"
     CALC_SUM = "sum"
     CALC_PERCENTAGE = "percentage"
+    CALC_MEAN = "mean"
+    CALC_MIN = "min"
+    CALC_MAX = "max"
     CALCULATIONS = [
-        (CALC_COUNT, "Nombre de fiches"),
+        (CALC_COUNT, "Nombre de soumissions"),
         (CALC_COUNT_PATIENTS, "Nombre de personnes distinctes"),
-        (CALC_SUM, "Somme d'un champ"),
         (CALC_PERCENTAGE, "Pourcentage"),
+        (CALC_MEAN, "Moyenne d'un champ"),
+        (CALC_SUM, "Somme d'un champ"),
+        (CALC_MIN, "Minimum d'un champ"),
+        (CALC_MAX, "Maximum d'un champ"),
     ]
+    # Calculs qui portent sur un champ numerique (value_field_id).
+    FIELD_CALCS = {CALC_SUM, CALC_MEAN, CALC_MIN, CALC_MAX}
+    # Calculs qui s'additionnent d'un mois ou d'un site a l'autre : leur cible
+    # se repartit et se cumule. Pour tous les autres (pourcentage, moyenne,
+    # minimum, maximum), la valeur d'une periode est recalculee sur l'ensemble
+    # des soumissions et la cible reste un NIVEAU a atteindre, jamais divise.
+    ADDITIVE_CALCS = {CALC_COUNT, CALC_COUNT_PATIENTS, CALC_SUM}
 
     id = models.CharField(primary_key=True, max_length=36, default=new_uuid, editable=False)
     project = models.ForeignKey(
@@ -102,8 +115,10 @@ class Indicator(models.Model):
         db_column="form_id", related_name="indicators",
     )
     name = models.CharField(max_length=255)
+    # Ce que mesure l'indicateur, en clair, pour qui lit la carte ou l'export.
+    description = models.TextField(null=True, blank=True)
     calculation = models.CharField(max_length=20, choices=CALCULATIONS, default=CALC_COUNT)
-    # Champ numerique additionne (calcul "sum" uniquement).
+    # Champ numerique agrege (somme, moyenne, minimum, maximum).
     value_field_id = models.CharField(max_length=100, null=True, blank=True)
     # Conditions ecrites dans la syntaxe du moteur de formules du projet
     # (core/formula_engine.py), ex. "resultat_test == 'positif'". Vide = toutes
@@ -111,8 +126,9 @@ class Indicator(models.Model):
     # `denominator_condition` = population de reference.
     condition = models.TextField(null=True, blank=True)
     denominator_condition = models.TextField(null=True, blank=True)
-    # Cible ANNUELLE (12 mois) pour un indicateur additif ; taux vise (en %)
-    # pour un pourcentage. Vide = pas de cible.
+    # Cible ANNUELLE (12 mois) pour un indicateur additif ; niveau vise pour
+    # les autres (taux en % pour un pourcentage, valeur pour une moyenne, un
+    # minimum ou un maximum). Vide = pas de cible.
     target = models.FloatField(null=True, blank=True)
     unit = models.CharField(max_length=50, null=True, blank=True)
     display_order = models.IntegerField(default=0)

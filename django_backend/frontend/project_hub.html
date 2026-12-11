@@ -97,6 +97,14 @@
   .module-card.spreadsheets .module-btn:hover {
     filter: brightness(0.92);
   }
+  .module-card.evaluation .module-icon { color: var(--project-1); }
+  .module-card.evaluation .module-btn {
+    background: var(--project-1);
+    color: #fff;
+  }
+  .module-card.evaluation .module-btn:hover {
+    filter: brightness(0.92);
+  }
 
   .hub-info {
     background: var(--surface-muted);
@@ -160,6 +168,16 @@
         </div>
         <a class="module-btn" id="btn-spreadsheets" href="#">Entrer dans le module →</a>
       </div>
+
+      <div class="module-card evaluation" id="card-evaluation">
+        <div class="module-icon">📈</div>
+        <div class="module-title">Module 4 : Suivi &amp; Évaluation</div>
+        <div class="module-desc">
+          Tableau de bord des données du projet par indicateur : indicateurs définis avec leurs cibles,
+          et analyse automatique de chaque question des formulaires. Exports pour les rapports.
+        </div>
+        <a class="module-btn" id="btn-evaluation" href="#">Entrer dans le module →</a>
+      </div>
     </div>
 
     <div class="hub-info">
@@ -202,6 +220,11 @@ if (!projectId) {
   document.getElementById('btn-survey').href = `/survey.html?project_id=${projectId}`;
   document.getElementById('btn-followup').href = `/follow_up.html?project_id=${projectId}`;
   document.getElementById('btn-spreadsheets').href = `/spreadsheets.html?project_id=${projectId}`;
+  document.getElementById('btn-evaluation').href = `/suivi_evaluation.html?project_id=${projectId}`;
+  document.getElementById('card-evaluation').addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
+    window.location.href = `/suivi_evaluation.html?project_id=${projectId}`;
+  });
 
   document.getElementById('card-survey').addEventListener('click', (e) => {
     if (e.target.closest('a')) return;

@@ -103,3 +103,71 @@ def build_dashboard_export(payload, export_format):
         out.write(f"\n{title}\n")
         frame.to_csv(out, index=False, sep=";", decimal=",")
     return ("﻿" + out.getvalue()).encode("utf-8"), "text/csv", "csv"
+
+
+# --- Module Suivi & Evaluation : export des indicateurs du projet -----------
+
+def _date_fr(d):
+    return d.strftime("%d/%m/%Y") if d else None
+
+
+def build_results_export(project, payload, export_format):
+    """Un fichier "pret a envoyer" : contexte, une ligne par indicateur, puis
+    la serie mensuelle (une colonne par mois), comme sur les cartes."""
+    start, end = payload["start"], payload["end"]
+    if start or end:
+        period = f"du {_date_fr(start) or '…'} au {_date_fr(end) or '…'}"
+    else:
+        period = "Toute la période"
+    context = pd.DataFrame([
+        ("Bailleur", (project.main_donor or "").strip() or "Sans bailleur"),
+        ("Projet", project.name),
+        ("Période", period),
+        ("Calculé le", payload["computed_at"].strftime("%d/%m/%Y %H:%M")),
+    ], columns=["Champ", "Valeur"])
+
+    inds = payload["indicators"]
+    summary = _as_float(pd.DataFrame([{
+        "Indicateur": i["name"],
+        "Description": i["description"] or "",
+        "Formulaire": i["form_name"],
+        "Calcul": i["calculation_label"],
+        "Valeur": i["value"],
+        "Unité": "%" if i["calculation"] == "percentage" else (i["unit"] or ""),
+        "Numérateur": i.get("numerator"),
+        "Dénominateur": i.get("denominator"),
+        "Soumissions retenues": i["n"],
+        "Cible de la période": i["target_period"],
+        "Atteinte de la cible (%)": i["progress"],
+        "Statut": STATUS_LABELS.get(i["status"], ""),
+    } for i in inds], columns=["Indicateur", "Description", "Formulaire", "Calcul", "Valeur", "Unité",
+                                "Numérateur", "Dénominateur", "Soumissions retenues",
+                                "Cible de la période", "Atteinte de la cible (%)", "Statut"]),
+        ["Valeur", "Numérateur", "Dénominateur", "Soumissions retenues",
+         "Cible de la période", "Atteinte de la cible (%)"])
+
+    month_cols = [month_label(m) for m in payload["months"]]
+    monthly = pd.DataFrame([
+        {"Indicateur": i["name"], **{month_label(m["period"]): m["value"] for m in i["by_month"]}}
+        for i in inds
+    ], columns=["Indicateur"] + month_cols)
+    monthly = _as_float(monthly, month_cols)
+
+    if export_format == "xlsx":
+        buffer = BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            context.to_excel(writer, index=False, sheet_name="Contexte")
+            summary.to_excel(writer, index=False, sheet_name="Indicateurs")
+            monthly.to_excel(writer, index=False, sheet_name="Évolution mensuelle")
+            for sheet in writer.sheets.values():
+                for column in sheet.columns:
+                    width = max(len(str(c.value or "")) for c in column)
+                    sheet.column_dimensions[column[0].column_letter].width = min(max(width + 2, 10), 60)
+        return buffer.getvalue(), XLSX_CONTENT_TYPE, "xlsx"
+
+    out = StringIO()
+    context.to_csv(out, index=False, sep=";")
+    for title, frame in (("Indicateurs", summary), ("Évolution mensuelle", monthly)):
+        out.write(f"\n{title}\n")
+        frame.to_csv(out, index=False, sep=";", decimal=",")
+    return ("﻿" + out.getvalue()).encode("utf-8"), "text/csv", "csv"

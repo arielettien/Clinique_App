@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Suivi &amp; Évaluation — Clinique</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .me-header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap;
+               gap: var(--space-4); margin-bottom: var(--space-5); }
+  .me-header h1 { margin: var(--space-1) 0; font-size: 1.75rem; }
+  .me-header .desc { color: var(--ink-muted); margin: 0; }
+
+  .period-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3);
+                background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+                padding: var(--space-4); margin-bottom: var(--space-5); }
+  .period-bar .field { display: flex; flex-direction: column; gap: var(--space-1); }
+  .period-bar label { font-size: 0.85rem; font-weight: 600; color: var(--ink-muted); }
+  .period-bar .presets { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-left: auto; }
+  .period-bar .presets .btn[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-dark);
+                                                   border-color: var(--primary); }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); }
+  .toolbar .spacer { flex: 1; }
+  .muted { color: var(--ink-muted); font-size: 0.85rem; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* --- Onglet A : cartes d'indicateurs --- */
+  .ind-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: var(--space-4); }
+  .ind-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+              padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .ind-top { display: flex; justify-content: space-between; gap: var(--space-2); align-items: flex-start; }
+  .ind-name { font-weight: 600; font-size: 0.95rem; line-height: 1.3; }
+  .ind-meta { font-size: 0.75rem; color: var(--ink-faint); margin-top: 2px; }
+  .ind-desc { font-size: 0.85rem; color: var(--ink-muted); line-height: 1.45; }
+  .ind-value { font-size: 1.75rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums;
+               margin-top: var(--space-2); }
+  .ind-value .unit { font-size: 0.95rem; font-weight: 600; color: var(--ink-muted); margin-left: var(--space-1); }
+  .ind-actions { display: flex; gap: var(--space-1); flex-shrink: 0; }
+  .icon-btn { width: var(--cible-tactile); height: var(--cible-tactile); padding: 0; }
+  .progress { height: 8px; background: var(--surface-muted); border-radius: 100px; overflow: hidden; }
+  .progress > span { display: block; height: 100%; background: var(--primary); border-radius: 100px; }
+  .progress.reached > span { background: var(--success); }
+  .target-line { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 0.75rem;
+                 color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .status { font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+  .status.reached { color: var(--success); }
+  .status.late { color: var(--sev-high-fg); }
+
+  /* --- Onglet B : analyse automatique --- */
+  .form-filter { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); flex-wrap: wrap; }
+  .form-filter label { font-weight: 600; font-size: 0.85rem; color: var(--ink-muted); }
+  .auto-form { margin-bottom: var(--space-7); }
+  .auto-form > h2 { margin: 0 0 var(--space-4) 0; font-size: 1.15rem; }
+  /* Les trois cartes de synthese remplissent toute la largeur : « auto-fill » laissait des colonnes
+     vides a droite sur un grand ecran. L'activite, qui porte l'histogramme mensuel, occupe toute une
+     ligne (une periode « Tout » compte vite 12 a 24 mois, chacun avec son libelle) ; sexe et tranche
+     d'age se partagent la ligne suivante, puis tout s'empile sur mobile. */
+  .auto-summary { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); margin-bottom: var(--space-4); }
+  .auto-summary > .a-card.activity { grid-column: 1 / -1; }
+  @media (max-width: 640px) { .auto-summary { grid-template-columns: 1fr; } }
+  /* Graphique en colonnes (activite par mois, reponses d'une question, histogramme d'un champ
+     numerique) : une modalite par colonne sur l'abscisse, son nombre au-dessus de la barre, une
+     seule couleur (c'est une grandeur, pas une identite). Quand il y a beaucoup de colonnes (« Tout »
+     sur 24 mois), elles gardent une largeur lisible et le graphique defile horizontalement plutot que
+     d'ecraser les libelles. */
+  .col-chart { overflow-x: auto; margin-top: var(--space-4); padding-bottom: var(--space-1); }
+  .col-cols { display: flex; align-items: stretch; gap: 6px; height: 170px; min-width: 100%; }
+  .col-chart.compact .col-cols { height: 150px; }
+  .col-item { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; min-width: 44px; }
+  .col-chart.wide-labels .col-item { flex-basis: 56px; min-width: 56px; }
+  /* Cartes d'indicateurs : mois sur deux lignes (« nov. » / « 25 ») pour qu'une annee tienne sans defiler. */
+  .col-chart.narrow .col-cols { gap: 3px; }
+  .col-chart.narrow .col-item { flex-basis: 30px; min-width: 30px; }
+  .col-item .bar-area { flex: 1; width: 100%; display: flex; flex-direction: column; justify-content: flex-end;
+                        align-items: center; border-bottom: 1px solid var(--border); }
+  .col-item .cnt { font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink);
+                   margin-bottom: 2px; white-space: nowrap; }
+  .col-item .cnt.zero { color: var(--ink-faint); font-weight: 400; }
+  .col-item .bar { width: min(100%, 34px); background: var(--primary); border-radius: 4px 4px 0 0; }
+  .col-item:hover .bar { background: var(--primary-dark); }
+  /* Libelle sous la barre : deux lignes au plus, le texte complet reste dans l'infobulle et le tableau. */
+  .col-item .m { font-size: 0.75rem; color: var(--ink-muted); margin-top: var(--space-1); text-align: center;
+                 line-height: 1.25; max-width: 100%; overflow: hidden; display: -webkit-box;
+                 -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .col-chart:not(.wide-labels):not(.narrow) .col-item .m { white-space: nowrap; }
+  /* Detail chiffre sous le graphique d'une question : la lecture exacte, et la vue accessible. */
+  .cat-table { width: 100%; border-collapse: collapse; margin-top: var(--space-3); font-size: 0.85rem; }
+  .cat-table td { padding: 4px 0; border-top: 1px solid var(--surface-muted); }
+  .cat-table td.lbl { overflow-wrap: anywhere; padding-right: var(--space-2); }
+  .cat-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-muted);
+                      padding-left: var(--space-3); }
+  .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: var(--space-4); }
+  .a-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+            padding: var(--space-4) var(--space-5); min-width: 0; }
+  .a-card h3 { margin: 0; font-size: 0.95rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .a-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-2); }
+  .a-card .meta { font-size: 0.75rem; color: var(--ink-faint); margin: var(--space-1) 0 var(--space-3); overflow-wrap: anywhere; }
+  .big-pair { display: flex; gap: var(--space-6); flex-wrap: wrap; margin-top: var(--space-2); }
+  .big-num { font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .hbar-row { display: grid; grid-template-columns: minmax(70px, 38%) 1fr auto; gap: var(--space-2);
+              align-items: center; margin-bottom: 6px; font-size: 0.85rem; }
+  .hbar-row .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hbar-track { height: 10px; background: var(--surface-muted); border-radius: 0 4px 4px 0; overflow: hidden; }
+  .hbar-track > span { display: block; height: 100%; background: var(--primary); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .hbar-row .n { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 76px; text-align: right; }
+  .num-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-2); }
+  .num-stats div { background: var(--surface-muted); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); }
+  .num-stats .k { font-size: 0.75rem; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .04em; }
+  .num-stats .v { font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  @media (max-width: 560px) { .num-stats { grid-template-columns: repeat(2, 1fr); } }
+
+  .error-msg { border: 1px solid var(--sev-high-border); background: var(--sev-high-bg); color: var(--sev-high-fg);
+               padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); margin-bottom: var(--space-4); }
+
+  /* --- Fenetre de definition d'un indicateur --- */
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 100;
+                   align-items: flex-start; justify-content: center; overflow-y: auto; padding: var(--space-6) var(--space-4); }
+  .modal-overlay.open { display: flex; }
+  .modal-box { background: var(--surface); border-radius: var(--radius-lg); padding: var(--space-5); width: 100%;
+               max-width: 680px; box-shadow: var(--shadow-lg); }
+  .modal-box h3 { margin: 0 0 var(--space-4); font-size: 1.15rem; }
+  .modal-box .row { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-3); }
+  .modal-box .row > label { font-size: 0.85rem; font-weight: 600; }
+  .modal-box .row input, .modal-box .row select, .modal-box .row textarea { width: 100%; }
+  .modal-box textarea.expr { font-family: var(--font-mono); font-size: 0.85rem; min-height: 64px; resize: vertical; }
+  .modal-box .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+  .modal-box .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--space-3); }
+  @media (max-width: 560px) { .modal-box .two, .modal-box .three { grid-template-columns: 1fr; } }
+  .help { font-size: 0.85rem; color: var(--ink-muted); line-height: 1.45; }
+  .help code, .var-list code { font-family: var(--font-mono); font-size: 0.85rem; }
+  .help code { background: var(--surface-muted); padding: 0 var(--space-1); border-radius: 4px; }
+  .var-list { max-height: 190px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm);
+              padding: var(--space-2); }
+  .var-list .grp { font-size: 0.75rem; font-weight: 600; color: var(--ink-faint); text-transform: uppercase;
+                   letter-spacing: .04em; margin: var(--space-2) 0 var(--space-1); }
+  .var-list .grp:first-child { margin-top: 0; }
+  .var-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: 2px 0; }
+  .var-item button { background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer;
+                     min-height: 32px; padding: 0 var(--space-2); color: var(--primary-dark); }
+  .var-item button:hover { background: var(--primary-soft); border-color: var(--primary-soft); }
+  .var-item .lbl { font-size: 0.85rem; color: var(--ink-muted); }
+  .modal-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); align-items: center; flex-wrap: wrap; }
+  .modal-actions .err { margin-right: auto; color: var(--sev-high-fg); font-size: 0.85rem; font-weight: 600; }
+</style>
+<link rel="stylesheet" href="/style_blanc_bleu.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="app-sidebar" id="app-sidebar-slot"></aside>
+  <main class="app-main">
+    <div class="breadcrumb">
+      <a href="/">Tous les projets</a> / <a id="bc-project" href="#">…</a> / <span>Suivi &amp; Évaluation</span>
+    </div>
+    <div class="me-header">
+      <div>
+        <h1>Suivi &amp; Évaluation</h1>
+        <p class="desc" id="project-desc">Les indicateurs du projet et l'analyse automatique de chaque formulaire, recalculés depuis les données saisies.</p>
+      </div>
+      <a class="btn btn-ghost" id="link-dashboard" href="#"><span class="icon-slot" data-icon="layout-dashboard"></span> Tableau de bord bailleurs</a>
+    </div>
+
+    <div id="page-error" class="error-msg hidden" role="alert"></div>
+
+    <div class="period-bar">
+      <div class="field"><label for="p-start">Du</label><input type="date" id="p-start"></div>
+      <div class="field"><label for="p-end">Au</label><input type="date" id="p-end"></div>
+      <button class="btn btn-primary" id="p-apply" type="button">Appliquer</button>
+      <div class="presets" role="group" aria-label="Périodes rapides">
+        <button class="btn btn-ghost" data-preset="month" type="button">Ce mois</button>
+        <button class="btn btn-ghost" data-preset="quarter" type="button">3 derniers mois</button>
+        <button class="btn btn-ghost" data-preset="year" type="button">Cette année</button>
+        <button class="btn btn-ghost" data-preset="all" type="button">Tout</button>
+      </div>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button class="tab-btn" role="tab" data-tab="defined" type="button">Indicateurs du projet</button>
+      <button class="tab-btn" role="tab" data-tab="auto" type="button">Analyse automatique</button>
+    </div>
+
+    <section class="tab-panel" id="tab-defined" role="tabpanel">
+      <div class="toolbar">
+        <button class="btn btn-primary hidden" id="btn-new" type="button"><span class="icon-slot" data-icon="plus"></span> Nouvel indicateur</button>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost" id="btn-csv" type="button"><span class="icon-slot" data-icon="file-down"></span> Exporter CSV</button>
+        <button class="btn btn-ghost" id="btn-xlsx" type="button"><span class="icon-slot" data-icon="file-spreadsheet"></span> Exporter Excel</button>
+      </div>
+      <div id="ind-list"><div class="empty-state">Chargement…</div></div>
+    </section>
+
+    <section class="tab-panel" id="tab-auto" role="tabpanel">
+      <div class="form-filter">
+        <label for="auto-form">Formulaire</label>
+        <select id="auto-form"><option value="">Tous les formulaires</option></select>
+      </div>
+      <div id="auto-list"><div class="empty-state">Chargement…</div></div>
+    </section>
+  </main>
+</div>
+
+<!-- Definition d'un indicateur (creation, modification, ou pre-remplie par « Suivre ») -->
+<div class="modal-overlay" id="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="modal-box">
+    <h3 id="m-title">Nouvel indicateur</h3>
+    <div class="row"><label for="m-name">Nom</label><input type="text" id="m-name" placeholder="Nombre de personnes dépistées"></div>
+    <div class="row"><label for="m-desc">Description (facultatif)</label><input type="text" id="m-desc" placeholder="Ce que mesure l'indicateur, en clair"></div>
+    <div class="two">
+      <div class="row"><label for="m-form">Formulaire source</label><select id="m-form"></select></div>
+      <div class="row"><label for="m-calc">Type de calcul</label><select id="m-calc">
+        <option value="count">Nombre de soumissions</option>
+        <option value="count_patients">Nombre de personnes distinctes</option>
+        <option value="percentage">Pourcentage</option>
+        <option value="mean">Moyenne d'un champ</option>
+        <option value="sum">Somme d'un champ</option>
+        <option value="min">Minimum d'un champ</option>
+        <option value="max">Maximum d'un champ</option>
+      </select></div>
+    </div>
+    <div class="row" id="m-field-row"><label for="m-field">Champ numérique</label><select id="m-field"></select></div>
+    <div class="row">
+      <label for="m-cond" id="m-cond-label">Condition (facultatif)</label>
+      <textarea class="expr" id="m-cond" placeholder="selected(resultat, 'positif')"></textarea>
+      <div class="help" id="m-cond-help">Seules les soumissions qui remplissent la condition sont retenues. Vide = toutes.</div>
+    </div>
+    <div class="row" id="m-den-row">
+      <label for="m-den">Population de référence — dénominateur (facultatif)</label>
+      <textarea class="expr" id="m-den" placeholder="test_realise == 'oui'"></textarea>
+      <div class="help">Vide = toutes les soumissions de la période. Le pourcentage est recalculé sur toute la période, jamais additionné mois par mois.</div>
+    </div>
+    <div class="row">
+      <label>Champs et réponses — clique pour insérer dans la condition</label>
+      <div class="var-list" id="m-vars"></div>
+      <div class="help">Même syntaxe que les formules des formulaires : <code>==</code> pour l'égalité, <code>and</code>, <code>or</code>, <code>not</code>,
+        <code>selected(champ, 'valeur')</code> pour un choix multiple. Ex. <code>sexe == 'F' and age &lt; 25</code>.</div>
+    </div>
+    <div class="three">
+      <div class="row"><label for="m-target" id="m-target-label">Cible annuelle</label><input type="number" id="m-target" min="0" step="any"></div>
+      <div class="row"><label for="m-unit">Unité</label><input type="text" id="m-unit" placeholder="personnes"></div>
+      <div class="row"><label for="m-order">Ordre</label><input type="number" id="m-order" step="1"></div>
+    </div>
+    <div class="modal-actions">
+      <span class="err" id="m-err" role="alert"></span>
+      <button class="btn btn-ghost" id="m-cancel" type="button">Annuler</button>
+      <button class="btn btn-primary" id="m-save" type="button">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app_shell.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const projectId = params.get('project_id');
+const $ = (id) => document.getElementById(id);
+const ic = (n) => (window.icon ? icon(n) : '');
+const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+const nf1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+const NBSP = ' ';
+const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const STATUS = { reached: 'Atteinte', on_track: 'En bonne voie', late: 'En retard' };
+const FIELD_CALCS = ['mean', 'sum', 'min', 'max'];
+const NUMERIC_TYPES = ['number', 'decimal', 'calculated'];
+
+let user = null;
+let forms = [];          // formulaires du projet avec leurs champs (aide a la saisie)
+let indicators = [];     // derniers resultats de l'onglet A
+let editing = null;      // indicateur en cours de modification (null = creation)
+let lastExpr = 'm-cond'; // zone ou inserer un champ clique
+let autoLoaded = false;
+const state = {
+  start: params.get('start') || '',
+  end: params.get('end') || '',
+  tab: params.get('tab') === 'auto' ? 'auto' : 'defined',
+  form: params.get('form_id') || '',
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmt(v, pct) { return v === null || v === undefined ? '—' : nf.format(v) + (pct ? NBSP + '%' : ''); }
+function shortMonth(k) { const [y, m] = k.split('-'); return `${MOIS[m - 1]} ${y.slice(2)}`; }
+function showError(msg) {
+  $('page-error').textContent = msg || '';
+  $('page-error').classList.toggle('hidden', !msg);
+}
+function isAdmin() { return user && user.role === 'admin'; }
+
+// --- Periode (conservee dans l'URL, comme l'onglet : un lien partage rouvre la meme vue)
+function iso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function presetRange(p) {
+  const t = new Date();
+  if (p === 'month') return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)];
+  if (p === 'quarter') return [iso(new Date(t.getFullYear(), t.getMonth() - 2, 1)), iso(t)];
+  if (p === 'year') return [iso(new Date(t.getFullYear(), 0, 1)), iso(t)];
+  return ['', ''];
+}
+function syncPresets() {
+  document.querySelectorAll('[data-preset]').forEach(b => {
+    const [s, e] = presetRange(b.dataset.preset);
+    b.setAttribute('aria-pressed', String(s === state.start && e === state.end));
+  });
+}
+function syncUrl() {
+  const p = new URLSearchParams({ project_id: projectId });
+  if (state.start) p.set('start', state.start);
+  if (state.end) p.set('end', state.end);
+  if (state.tab === 'auto') p.set('tab', 'auto');
+  if (state.form) p.set('form_id', state.form);
+  history.replaceState(null, '', `${location.pathname}?${p}`);
+}
+function periodQuery(extra) {
+  const p = new URLSearchParams();
+  if (state.start) p.set('start', state.start);
+  if (state.end) p.set('end', state.end);
+  Object.entries(extra || {}).forEach(([k, v]) => v && p.set(k, v));
+  return p.toString();
+}
+function applyPeriod(start, end) {
+  state.start = start; state.end = end;
+  $('p-start').value = start; $('p-end').value = end;
+  syncPresets(); syncUrl();
+  autoLoaded = false;
+  loadDefined();
+  if (state.tab === 'auto') loadAuto();
+}
+
+// --- Onglets
+function showTab(tab) {
+  state.tab = tab; syncUrl();
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('tab-defined').classList.toggle('active', tab === 'defined');
+  $('tab-auto').classList.toggle('active', tab === 'auto');
+  if (tab === 'auto' && !autoLoaded) loadAuto();
+}
+
+// =============================================================================
+// Onglet A — Indicateurs du projet
+// =============================================================================
+async function loadDefined() {
+  const res = await fetch(`/api/projects/${projectId}/indicators/results?${periodQuery()}`, { credentials: 'same-origin' }).catch(() => null);
+  if (!res) { $('ind-list').innerHTML = offlineState(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || 'Impossible de calculer les indicateurs.'); return; }
+  showError('');
+  indicators = data.indicators;
+  renderDefined();
+}
+
+function renderDefined() {
+  const el = $('ind-list');
+  if (!indicators.length) {
+    el.innerHTML = `<div class="empty-state"><span class="empty-icon">${ic('bar-chart-3')}</span>
+      Aucun indicateur n'est encore défini pour ce projet.<br>
+      ${isAdmin() ? 'Crée le premier avec « Nouvel indicateur », ou pars d\'une question de l\'onglet « Analyse automatique » avec « Suivre ».'
+                  : 'Demande à un administrateur de les définir. L\'onglet « Analyse automatique » est déjà disponible.'}</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="ind-grid">${indicators.map(cardHtml).join('')}</div>`;
+  el.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () =>
+    openModal(indicators.find(i => i.id === b.dataset.edit))));
+  el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () =>
+    deleteIndicator(indicators.find(i => i.id === b.dataset.del))));
+}
+
+function cardHtml(i) {
+  const pct = i.calculation === 'percentage';
+  const unit = pct ? '%' : (i.unit || '');
+  const months = i.by_month || [];
+  const w = Math.max(0, Math.min(100, i.progress || 0));
+  let target = '<span>Aucune cible définie</span>';
+  if (i.target_period !== null && i.target_period !== undefined) {
+    // Une cible de comptage ramenee a la periode (ex. 13 mois de 1 000/12)
+    // tombe rarement juste : « 1 083,33 tests » n'a pas de sens, on arrondit.
+    const t = ['count', 'count_patients'].includes(i.calculation) ? Math.round(i.target_period) : i.target_period;
+    target = `<span>Cible ${fmt(t, pct)} · ${fmt(i.progress, true)}</span>
+              ${i.status ? `<span class="status ${i.status}">${STATUS[i.status]}</span>` : ''}`;
+  }
+  const detail = pct && i.denominator !== undefined
+    ? `<div class="muted num">${nf.format(i.numerator)} sur ${nf.format(i.denominator)} soumissions</div>`
+    : (FIELD_CALCS.includes(i.calculation) ? `<div class="muted num">Sur ${nf.format(i.n)} valeur(s) retenue(s)</div>` : '');
+  return `<article class="ind-card">
+    <div class="ind-top">
+      <div>
+        <div class="ind-name">${esc(i.name)}</div>
+        <div class="ind-meta">${esc(i.form_name)} · ${esc(i.calculation_label)}</div>
+      </div>
+      ${isAdmin() ? `<div class="ind-actions">
+        <button class="btn btn-ghost icon-btn" type="button" data-edit="${esc(i.id)}" aria-label="Modifier ${esc(i.name)}">${ic('pencil')}</button>
+        <button class="btn btn-ghost icon-btn" type="button" data-del="${esc(i.id)}" aria-label="Supprimer ${esc(i.name)}">${ic('trash-2')}</button>
+      </div>` : ''}
+    </div>
+    ${i.description ? `<div class="ind-desc">${esc(i.description)}</div>` : ''}
+    <div class="ind-value">${fmt(i.value)}${unit && i.value !== null ? `<span class="unit">${esc(unit)}</span>` : ''}</div>
+    ${detail}
+    ${i.target_period !== null && i.target_period !== undefined
+      ? `<div class="progress ${i.status === 'reached' ? 'reached' : ''}" role="img" aria-label="Progression ${fmt(i.progress, true)}"><span style="width:${w}%"></span></div>` : ''}
+    <div class="target-line">${target}</div>
+    ${months.length ? colChart(months.map(m => {
+        const [y, mo] = m.period.split('-');
+        return { label: shortMonth(m.period), labelHtml: `${MOIS[mo - 1]}<br>${y.slice(2)}`,
+                 count: m.value || 0,
+                 // Colonne etroite : valeur arrondie au-dessus de la barre, la valeur exacte dans l'infobulle.
+                 text: m.value === null || m.value === undefined ? '—'
+                   : (pct ? `${Math.round(m.value)}%` : nf1.format(m.value)),
+                 title: `${shortMonth(m.period)} : ${fmt(m.value, pct)}${unit && !pct && m.value !== null ? ' ' + unit : ''}` };
+      }), `${i.name}, mois par mois`, { compact: true, narrow: true })
+      : '<div class="muted">Aucune donnée sur la période.</div>'}
+  </article>`;
+}
+
+async function deleteIndicator(ind) {
+  if (!confirm(`Supprimer l'indicateur « ${ind.name} » ? Les soumissions ne sont pas touchées.`)) return;
+  const res = await fetch(`/api/indicators/${ind.id}`, { method: 'DELETE', credentials: 'same-origin' });
+  if (!res.ok) { showError((await res.json().catch(() => ({}))).detail || 'Suppression impossible.'); return; }
+  loadDefined();
+}
+
+async function exportResults(format) {
+  const btn = $(format === 'csv' ? 'btn-csv' : 'btn-xlsx');
+  btn.disabled = true;
+  try {
+    // fetch + blob plutot qu'un lien : une erreur s'affiche ici au lieu
+    // d'ouvrir une page de texte brut.
+    const res = await fetch(`/api/projects/${projectId}/indicators/results?${periodQuery({ format })}`, { credentials: 'same-origin' });
+    if (!res.ok) { showError((await res.json().catch(() => ({}))).detail || "L'export n'a pas abouti."); return; }
+    const blob = await res.blob();
+    const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? m[1] : `indicateurs.${format}`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) {
+    showError("Pas de connexion au serveur : l'export est impossible pour l'instant.");
+  } finally { btn.disabled = false; }
+}
+
+// --- Fenetre de definition -----------------------------------------------------
+function formById(id) { return forms.find(f => f.id === id); }
+
+function syncModal() {
+  const calc = $('m-calc').value;
+  const form = formById($('m-form').value);
+  const numeric = form ? form.fields.filter(f => NUMERIC_TYPES.includes(f.type)) : [];
+  $('m-field-row').classList.toggle('hidden', !FIELD_CALCS.includes(calc));
+  const keep = $('m-field').value;
+  $('m-field').innerHTML = numeric.map(f => `<option value="${esc(f.id)}">${esc(f.label)} (${esc(f.id)})</option>`).join('')
+    || '<option value="">Aucun champ numérique dans ce formulaire</option>';
+  if (numeric.some(f => f.id === keep)) $('m-field').value = keep;
+  $('m-den-row').classList.toggle('hidden', calc !== 'percentage');
+  $('m-cond-label').textContent = calc === 'percentage' ? 'Condition — ce que l\'on compte au numérateur' : 'Condition (facultatif)';
+  $('m-target-label').textContent = calc === 'percentage' ? 'Taux visé (%)'
+    : (['mean', 'min', 'max'].includes(calc) ? 'Valeur visée' : 'Cible annuelle (12 mois)');
+  renderVars(form);
+}
+
+// Liste cliquable des variables : evite de recopier a la main des
+// identifiants techniques ("avez_vous_deja_realise_un_test...") ou les
+// valeurs exactes des reponses, deux sources d'erreurs silencieuses.
+function renderVars(form) {
+  const quote = (v) => `'${String(v).replace(/'/g, "\\'")}'`;
+  const item = (insert, label) => `<div class="var-item"><button type="button" data-insert="${esc(insert)}"><code>${esc(insert)}</code></button>${label ? `<span class="lbl">${esc(label)}</span>` : ''}</div>`;
+  let html = '<div class="grp">Patient</div>' + item('age', 'âge à la date de la soumission') + item("sexe == 'F'", 'femmes') + item("sexe == 'M'", 'hommes');
+  if (form) {
+    html += '<div class="grp">Champs du formulaire</div>';
+    form.fields.forEach(f => {
+      if (f.type === 'select_multiple') {
+        html += item(f.id, f.label);
+        (f.options || []).forEach(o => { html += item(`selected(${f.id}, ${quote(o.value)})`, o.label); });
+      } else if (f.type === 'select_one') {
+        html += item(f.id, f.label);
+        (f.options || []).forEach(o => { html += item(`${f.id} == ${quote(o.value)}`, o.label); });
+      } else if (f.type === 'boolean') {
+        html += item(`${f.id} == true`, `${f.label} : oui`) + item(`${f.id} == false`, `${f.label} : non`);
+      } else {
+        html += item(f.id, f.label);
+      }
+    });
+  }
+  $('m-vars').innerHTML = html;
+  $('m-vars').querySelectorAll('[data-insert]').forEach(b => b.addEventListener('click', () => insertExpr(b.dataset.insert)));
+}
+function insertExpr(text) {
+  const ta = $(lastExpr);
+  const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, s), after = ta.value.slice(e);
+  // Une condition deja ecrite : on enchaine avec "and" plutot que de coller
+  // deux expressions bout a bout (ce qui serait refuse).
+  const glue = before.trim() && !/(\(|and|or|not|,)\s*$/.test(before) ? ' and ' : (before && !/\s$/.test(before) ? ' ' : '');
+  ta.value = before + glue + text + after;
+  ta.focus();
+  const pos = (before + glue + text).length;
+  ta.setSelectionRange(pos, pos);
+}
+
+function openModal(ind, prefill) {
+  editing = ind || null;
+  const v = ind || Object.assign({ name: '', description: '', form_id: (forms[0] || {}).id, calculation: 'count',
+    value_field_id: '', condition: '', denominator_condition: '', target: null, unit: '',
+    display_order: indicators.length + 1 }, prefill || {});
+  $('m-title').textContent = ind ? 'Modifier l\'indicateur' : 'Nouvel indicateur';
+  $('m-form').innerHTML = forms.map(f => `<option value="${esc(f.id)}">${esc(f.name)}${f.is_active ? '' : ' (archivé)'}</option>`).join('');
+  $('m-name').value = v.name || '';
+  $('m-desc').value = v.description || '';
+  $('m-form').value = v.form_id || '';
+  $('m-calc').value = v.calculation;
+  $('m-field').innerHTML = v.value_field_id ? `<option value="${esc(v.value_field_id)}"></option>` : '';
+  $('m-field').value = v.value_field_id || '';
+  $('m-cond').value = v.condition || '';
+  $('m-den').value = v.denominator_condition || '';
+  $('m-target').value = v.target ?? '';
+  $('m-unit').value = v.unit || '';
+  $('m-order').value = v.display_order ?? 0;
+  $('m-err').textContent = '';
+  lastExpr = 'm-cond';
+  syncModal();
+  $('modal').classList.add('open');
+  $('m-name').focus();
+}
+function closeModal() { $('modal').classList.remove('open'); }
+
+async function saveModal() {
+  const body = {
+    name: $('m-name').value, description: $('m-desc').value, form_id: $('m-form').value,
+    calculation: $('m-calc').value, value_field_id: $('m-field').value,
+    condition: $('m-cond').value, denominator_condition: $('m-den').value,
+    target: $('m-target').value, unit: $('m-unit').value, display_order: $('m-order').value,
+  };
+  const url = editing ? `/api/indicators/${editing.id}` : `/api/projects/${projectId}/indicators`;
+  const res = await fetch(url, { method: editing ? 'PUT' : 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  if (!res) { $('m-err').textContent = 'Pas de connexion au serveur.'; return; }
+  if (!res.ok) { $('m-err').textContent = (await res.json().catch(() => ({}))).detail || 'Enregistrement impossible.'; return; }
+  closeModal();
+  showTab('defined');
+  loadDefined();
+}
+
+// =============================================================================
+// Onglet B — Analyse automatique
+// =============================================================================
+async function loadAuto() {
+  autoLoaded = true;
+  $('auto-list').innerHTML = '<div class="empty-state">Chargement…</div>';
+  const res = await fetch(`/api/projects/${projectId}/analysis?${periodQuery({ form_id: state.form })}`, { credentials: 'same-origin' }).catch(() => null);
+  if (!res) { $('auto-list').innerHTML = offlineState(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || "Impossible de calculer l'analyse."); return; }
+  renderAuto(data.forms);
+}
+
+function hbars(cats, unitLabel) {
+  if (!cats.length) return '<div class="muted">Aucune réponse sur la période.</div>';
+  const max = Math.max(1, ...cats.map(c => c.count));
+  return cats.map(c => `<div class="hbar-row">
+    <span class="lbl" title="${esc(c.label)}">${esc(c.label)}</span>
+    <span class="hbar-track"><span style="width:${100 * c.count / max}%"></span></span>
+    <span class="n">${nf.format(c.count)} · ${fmt(c.percent, true)}</span></div>`).join('');
+}
+
+// Graphique en colonnes partage (activite, questions a choix, histogrammes).
+// items = [{label, count, text?, labelHtml?, title?}] : `count` donne la hauteur,
+// `text` ce qui s'affiche au-dessus (« 45,2 % », « — » pour un mois sans valeur).
+// La barre la plus haute occupe 82 % de la zone pour laisser la place au nombre.
+function colChart(items, ariaTitle, opts = {}) {
+  const max = Math.max(0, ...items.map(i => i.count || 0)) || 1;
+  const cls = ['col-chart', opts.wideLabels ? 'wide-labels' : '', opts.compact ? 'compact' : '',
+               opts.narrow ? 'narrow' : ''].filter(Boolean).join(' ');
+  return `<div class="${cls}"><div class="col-cols" role="img"
+      aria-label="${esc(ariaTitle)} : ${esc(items.map(i => `${i.label} ${i.text ?? i.count}`).join(', '))}">
+    ${items.map(i => `<div class="col-item" title="${esc(i.title || `${i.label} : ${nf.format(i.count)}`)}">
+      <div class="bar-area">
+        <span class="cnt${i.count ? '' : ' zero'}">${esc(i.text ?? nf.format(i.count))}</span>
+        ${i.count > 0 ? `<span class="bar" style="height:${Math.max(2, 82 * i.count / max)}%"></span>` : ''}
+      </div>
+      <span class="m">${i.labelHtml || esc(i.label)}</span>
+    </div>`).join('')}
+  </div></div>`;
+}
+
+// Bornes d'une classe d'histogramme : « 3 » pour une valeur entiere seule,
+// « 20 – 25 » pour un intervalle.
+function binLabel(b) { return b.lo === b.hi ? nf.format(b.lo) : `${nf.format(b.lo)} – ${nf.format(b.hi)}`; }
+
+function renderAuto(list) {
+  const el = $('auto-list');
+  if (!list.length) {
+    el.innerHTML = `<div class="empty-state"><span class="empty-icon">${ic('clipboard-list')}</span>Aucun formulaire actif dans ce projet. Crée-en un depuis le module Enquête.</div>`;
+    return;
+  }
+  el.innerHTML = list.map(f => {
+    return `<section class="auto-form">
+      <h2>${esc(f.form_name)}</h2>
+      <div class="auto-summary">
+        <div class="a-card activity">
+          <h3>Activité</h3><div class="meta">Sur la période sélectionnée · soumissions par mois</div>
+          <div class="big-pair">
+            <div><div class="big-num">${nf.format(f.total_submissions)}</div><div class="muted">soumissions</div></div>
+            <div><div class="big-num">${nf.format(f.distinct_patients)}</div><div class="muted">personnes distinctes</div></div>
+          </div>
+          ${f.by_month.length ? colChart(f.by_month.map(m => ({
+              label: shortMonth(m.period), count: m.submissions,
+              title: `${shortMonth(m.period)} : ${m.submissions} soumission(s), ${m.distinct_patients} personne(s)` })),
+            'Soumissions par mois') : ''}
+        </div>
+        <div class="a-card"><h3>Personnes par sexe</h3><div class="meta">Une fois par personne</div>${f.distinct_patients ? hbars(f.by_sex) : '<div class="muted">Aucune donnée sur la période.</div>'}</div>
+        <div class="a-card"><h3>Personnes par tranche d'âge</h3><div class="meta">Âge à la première soumission de la période</div>${f.distinct_patients ? hbars(f.by_age_group) : '<div class="muted">Aucune donnée sur la période.</div>'}</div>
+      </div>
+      ${f.fields.length ? `<div class="field-grid">${f.fields.map(q => fieldCard(f, q)).join('')}</div>`
+        : '<div class="muted">Aucune question analysable (texte libre, dates et médias sont ignorés).</div>'}
+    </section>`;
+  }).join('');
+  el.querySelectorAll('[data-follow]').forEach(b => b.addEventListener('click', () => {
+    const [formId, fieldId] = b.dataset.follow.split('|');
+    follow(list.find(f => f.form_id === formId), fieldId);
+  }));
+}
+
+function fieldCard(f, q) {
+  let body;
+  if (q.kind === 'numeric') {
+    const hist = q.histogram || [];
+    body = `<div class="num-stats">
+        <div><div class="k">Moyenne</div><div class="v">${fmt(q.mean)}</div></div>
+        <div><div class="k">Médiane</div><div class="v">${fmt(q.median)}</div></div>
+        <div><div class="k">Min</div><div class="v">${fmt(q.min)}</div></div>
+        <div><div class="k">Max</div><div class="v">${fmt(q.max)}</div></div></div>
+      ${hist.length ? colChart(hist.map(b => ({ label: binLabel(b), count: b.count,
+          title: `${binLabel(b)} : ${nf.format(b.count)} réponse(s)` })), `Distribution de ${q.label}`,
+          { compact: true, wideLabels: hist.some(b => b.lo !== b.hi) }) : ''}`;
+  } else if (!q.categories.length || !q.answered) {
+    body = '<div class="muted">Aucune réponse sur la période.</div>';
+  } else {
+    // Le graphique donne la forme d'un coup d'oeil ; le tableau dessous garde
+    // les valeurs exactes et les libelles complets (tronques sous les barres).
+    body = colChart(q.categories.map(c => ({ label: c.label, count: c.count,
+        title: `${c.label} : ${nf.format(c.count)} (${fmt(c.percent, true)})` })), q.label,
+        { compact: true, wideLabels: true })
+      + `<table class="cat-table"><tbody>${q.categories.map(c => `<tr>
+          <td class="lbl">${esc(c.label)}</td><td class="num">${nf.format(c.count)}</td>
+          <td class="num">${fmt(c.percent, true)}</td></tr>`).join('')}</tbody></table>`;
+  }
+  return `<div class="a-card">
+    <div class="a-head"><h3>${esc(q.label)}</h3>
+      ${isAdmin() ? `<button class="btn btn-ghost btn-sm" type="button" data-follow="${esc(f.form_id)}|${esc(q.field_id)}" title="Créer un indicateur à partir de cette question">${ic('trending-up')} Suivre</button>` : ''}</div>
+    <div class="meta">${esc(q.field_id)} · ${nf.format(q.answered)} réponse(s)${q.missing ? ` · ${nf.format(q.missing)} sans réponse` : ''}${q.multiple ? ' · plusieurs choix possibles' : ''}</div>
+    ${body}</div>`;
+}
+
+// Passerelle B -> A : la question devient un indicateur pre-rempli, que
+// l'admin n'a plus qu'a relire, nommer et doter d'une cible.
+function follow(form, fieldId) {
+  const q = form.fields.find(x => x.field_id === fieldId);
+  if (!q) return;
+  const quote = (v) => `'${String(v).replace(/'/g, "\\'")}'`;
+  let prefill;
+  if (q.kind === 'numeric') {
+    prefill = { name: `Moyenne — ${q.label}`, calculation: 'mean', value_field_id: q.field_id };
+  } else {
+    // Choix le plus frequent par defaut : c'est souvent celui que l'on veut suivre.
+    const top = [...q.categories].sort((a, b) => b.count - a.count)[0] || { value: '', label: '' };
+    let condition;
+    if (q.type === 'select_multiple') condition = `selected(${q.field_id}, ${quote(top.value)})`;
+    else if (q.type === 'boolean') condition = `${q.field_id} == ${top.value === 'false' ? 'false' : 'true'}`;
+    else condition = `${q.field_id} == ${quote(top.value)}`;
+    prefill = { name: `% ${q.label} : ${top.label}`, calculation: 'percentage', condition };
+  }
+  openModal(null, { form_id: form.form_id, ...prefill });
+}
+
+function offlineState() {
+  return `<div class="empty-state"><span class="empty-icon">${ic('circle-alert')}</span>Les indicateurs se calculent sur le serveur : ils ne sont pas disponibles hors connexion. Reconnecte-toi au réseau du bureau puis recharge la page.</div>`;
+}
+
+// =============================================================================
+(async function init() {
+  if (!projectId) { document.querySelector('.app-main').innerHTML = '<div class="empty-state">Aucun projet sélectionné. <a href="/">Retour aux projets</a></div>'; return; }
+  user = await initAppShell(projectId);
+  renderIconSlots();
+  if (!user) { $('ind-list').innerHTML = offlineState(); return; }
+
+  $('bc-project').href = `/project_hub.html?project_id=${encodeURIComponent(projectId)}`;
+  $('link-dashboard').href = `/tableau_de_bord.html?project_id=${encodeURIComponent(projectId)}`;
+  $('btn-new').classList.toggle('hidden', !isAdmin());
+  $('p-start').value = state.start; $('p-end').value = state.end;
+  syncPresets();
+
+  document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('p-apply').addEventListener('click', () => applyPeriod($('p-start').value, $('p-end').value));
+  document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => applyPeriod(...presetRange(b.dataset.preset))));
+  $('btn-new').addEventListener('click', () => openModal(null));
+  $('btn-csv').addEventListener('click', () => exportResults('csv'));
+  $('btn-xlsx').addEventListener('click', () => exportResults('xlsx'));
+  $('auto-form').addEventListener('change', e => { state.form = e.target.value; syncUrl(); loadAuto(); });
+  $('m-calc').addEventListener('change', syncModal);
+  $('m-form').addEventListener('change', syncModal);
+  ['m-cond', 'm-den'].forEach(id => $(id).addEventListener('focus', () => { lastExpr = id; }));
+  $('m-cancel').addEventListener('click', closeModal);
+  $('m-save').addEventListener('click', saveModal);
+  $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+  const [projRes, setRes] = await Promise.all([
+    fetch(`/api/projects/${projectId}`, { credentials: 'same-origin' }),
+    fetch(`/api/projects/${projectId}/dashboard/settings`, { credentials: 'same-origin' }),
+  ]);
+  if (!projRes.ok) { showError('Projet introuvable.'); return; }
+  const project = await projRes.json();
+  $('bc-project').textContent = project.name;
+  document.title = `${project.name} — Suivi & Évaluation`;
+  if (setRes.ok) forms = (await setRes.json()).forms;
+  $('auto-form').innerHTML = '<option value="">Tous les formulaires</option>'
+    + forms.filter(f => f.is_active).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+  $('auto-form').value = state.form;
+
+  showTab(state.tab);
+  loadDefined();
+})();
+</script>
+</body>
+</html>

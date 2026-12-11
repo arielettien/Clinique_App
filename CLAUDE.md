@@ -97,7 +97,10 @@ is real business logic — a `services.py` kept separate from the HTTP layer.
 - `attachments/` — `Media` metadata and upload/serving rules.
 - `community/` — the public, unauthenticated endpoints behind a shared access code.
 - `indicators/` — monitoring & evaluation dashboard. Models: `Indicator` (source `Form`, `calculation` =
-  `count` / `count_patients` / `sum` / `percentage`, `condition` and `denominator_condition` written in the
+  `count` / `count_patients` / `percentage` / `sum` / `mean` / `min` / `max` — the last four aggregate a
+  numeric `value_field_id`; only `count`, `count_patients` and `sum` are additive (`ADDITIVE_CALCS`), the others
+  are recomputed per period and their target is a level, never split —
+  `condition` and `denominator_condition` written in the
   `formula_engine` syntax — equality is `==`, patient variables `age` and `sexe` are available — annual
   `target`), `Site` (project, `code` = the choice *value* stored in the form's site field, name, health
   region), optional `IndicatorTarget` (per month, per site or whole project) and `DashboardSettings` (which
@@ -109,7 +112,15 @@ is real business logic — a `services.py` kept separate from the HTTP layer.
   are split equally (1/12 per month, then per site) unless an `IndicatorTarget` overrides them; a percentage
   target is a rate and is never split or summed; sex/age filters do not scale targets. Routes:
   `GET /api/donors`, `GET /api/projects/{id}/dashboard` (also `format=csv|xlsx`, audit-logged), and
-  admin-only configuration endpoints for indicators, sites, settings and detailed targets.
+  admin-only configuration endpoints for indicators, sites, settings and detailed targets. Saving an
+  indicator rejects a condition that names an unknown field (it would otherwise silently count 0).
+  `analysis.py` backs the per-project **Suivi & Évaluation module** (`suivi_evaluation.html`, Module 4 of the
+  project hub), over a date range (`start`/`end` inclusive, both optional): tab A = defined indicators with
+  value, target for the period and monthly series (`GET /api/projects/{id}/indicators/results`, also
+  `format=csv|xlsx`, audit-logged); tab B = zero-config analysis of each active form — activity, sex and age
+  band counted once per person (first submission of the period), and per question: answer distribution for
+  choice/boolean fields, mean/median/min/max plus a histogram (one bar per value for small integer ranges, otherwise 4–10 round-width bins) for numeric ones; free text, dates and media are skipped
+  (`GET /api/projects/{id}/analysis`). A "Suivre" button on a question pre-fills an indicator.
 - `core/` — cross-cutting pieces: `AuditLog`, audit helper, permissions, rate limiting, frontend serving,
   the full test suite, and framework-agnostic modules carried over unchanged:
   - `formula_engine.py` — a small hand-rolled, **eval-free** expression parser/evaluator (tokenizer +
